@@ -1,22 +1,18 @@
 #!/usr/bin/env bash
-# Seed the Analyze Error lab pipeline and run it once (expected to Fail).
+# Seed the Analyze Error lab pipeline and run it once (expected to Fail) via Harness CLI.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=lib/harness_api.sh
-source "${ROOT_DIR}/lib/harness_api.sh"
+# shellcheck source=../lib/harness_cli.sh
+source "${ROOT_DIR}/../lib/harness_cli.sh"
 
 SKIP_RUNS="${SKIP_RUNS:-false}"
 WAIT_TIMEOUT_S="${WAIT_TIMEOUT_S:-180}"
+export WAIT_TIMEOUT_S
 
 harness_init
 
-if [[ "${SKIP_RUNS}" != "true" ]] && ! command -v jq >/dev/null 2>&1; then
-  echo "error: jq is required for pipeline execution polling" >&2
-  exit 1
-fi
-
-echo "analyze-error seed"
+echo "analyze-error seed (Harness CLI)"
 echo "  account: ${ACCOUNT_ID}"
 echo "  org:     ${ORG_ID}"
 echo "  project: ${PROJECT_ID}"
@@ -31,12 +27,7 @@ if [[ "${SKIP_RUNS}" == "true" ]]; then
 else
   echo
   echo "Running fixme_shell_pipeline once (expected status: Failed)..."
-  plan_id="$(execute_pipeline "fixme_shell_pipeline")"
-  status="$(wait_for_execution "${plan_id}" "${WAIT_TIMEOUT_S}")"
-  echo "  finished: fixme_shell_pipeline -> ${status}"
-  if [[ "${status}" != "Failed" ]]; then
-    echo "warn: expected Failed (sllep typo); got ${status}. Check delegate availability." >&2
-  fi
+  execute_pipeline_expect fail "fixme_shell_pipeline"
 fi
 
 echo

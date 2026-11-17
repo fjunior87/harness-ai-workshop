@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=lib/harness_api.sh
-source "${ROOT_DIR}/lib/harness_api.sh"
+# shellcheck source=../lib/harness_cli.sh
+source "${ROOT_DIR}/../lib/harness_cli.sh"
 
 harness_init
 

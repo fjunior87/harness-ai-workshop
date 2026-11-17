@@ -22,7 +22,7 @@ Intentional drift (so sprawl is obvious):
 
 ## Prerequisites
 
-- macOS/Linux with `bash`, `curl`, and `jq` available (`jq` is optional for this seed; `curl` is required)
+- [Harness CLI](https://github.com/harness/cli) on `PATH` (`harness version`)
 - Your workshop project already exists
 - Env vars set in your shell:
 

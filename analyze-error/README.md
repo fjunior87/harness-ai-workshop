@@ -6,6 +6,8 @@ Seed creates the pipeline and **runs it once** (expected **Failed** on `sllep`).
 
 ## Seed
 
+Requires the [Harness CLI](https://github.com/harness/cli) on `PATH`.
+
 ```bash
 export MY_HARNESS_ACCOUNT=...
 export MY_HARNESS_ORG=...
@@ -15,7 +17,7 @@ export MY_HARNESS_SAT=...
 ./seed.sh
 ```
 
-Or use the top-level `workshop/seed.sh`.  
+Or use the top-level `./seed.sh`.  
 `SKIP_RUNS=true ./seed.sh` creates the pipeline without executing.
 
 ## Lab steps

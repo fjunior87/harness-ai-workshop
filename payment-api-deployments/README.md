@@ -21,7 +21,7 @@ Pipeline variables (runtime inputs):
 
 ## Prerequisites
 
-- `bash`, `curl`, `jq`
+- [Harness CLI](https://github.com/harness/cli) on `PATH` (`harness version`)
 - Env vars:
 
 ```bash

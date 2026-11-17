@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Seed near-duplicate HarnessApproval templates + pipelines for the template-sprawl lab.
+# Seed near-duplicate HarnessApproval templates + pipelines (Harness CLI).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=lib/harness_api.sh
-source "${ROOT_DIR}/lib/harness_api.sh"
+# shellcheck source=../lib/harness_cli.sh
+source "${ROOT_DIR}/../lib/harness_cli.sh"
 
 harness_init
 
-echo "Template Sprawl seed"
+echo "Template Sprawl seed (Harness CLI)"
 echo "  account: ${ACCOUNT_ID}"
 echo "  org:     ${ORG_ID}"
 echo "  project: ${PROJECT_ID}"
-echo "  base:    ${HARNESS_BASE_URL}"
+echo "  cli:     $(harness version 2>/dev/null | head -n1 || echo harness)"
 echo
 
 TEMPLATES=(
@@ -47,6 +47,4 @@ echo "Done. Next steps:"
 echo "  1. Open your project → Templates (Template Library)"
 echo "  2. Filter/search tag workshop:template-sprawl or purpose:change-approval"
 echo "  3. Open Pipelines and note each team pipeline binds a different approval template"
-echo "  4. Use Harness AI with the prompts in README.md (same AI entry as earlier in the workshop)"
-echo
-echo "UI hint: Project → Templates → look for five HarnessApproval step templates from payments/risk/ops/platform/sre."
+echo "  4. Use Harness AI with the prompts in README.md"
