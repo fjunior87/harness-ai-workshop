@@ -1,0 +1,62 @@
+template:
+  name: Flexible Pipeline With Insert
+  identifier: flexible_pipeline_with_insert
+  versionLabel: "1"
+  type: Pipeline
+  projectIdentifier: __PROJECT_IDENTIFIER__
+  orgIdentifier: __ORG_IDENTIFIER__
+  tags:
+    workshop: flexible-templates
+    purpose: flexible-insert
+  spec:
+    stages:
+      - stage:
+          name: Platform Stage A
+          identifier: platform_stage_a
+          description: ""
+          type: Custom
+          tags: {}
+          spec:
+            execution:
+              steps:
+                - step:
+                    type: ShellScript
+                    name: Platform Stage A Script
+                    identifier: platform_stage_a_script
+                    spec:
+                      shell: Bash
+                      executionTarget: {}
+                      source:
+                        type: Inline
+                        spec:
+                          script: echo platform-stage-a
+                      environmentVariables: []
+                      outputVariables: []
+                    timeout: 10m
+      - insert:
+          name: Insert Stages
+          identifier: insert_stages
+          stages: <+input>
+      - stage:
+          name: Platform Stage B
+          identifier: platform_stage_b
+          description: ""
+          type: Custom
+          tags: {}
+          spec:
+            execution:
+              steps:
+                - step:
+                    type: ShellScript
+                    name: Platform Stage B Script
+                    identifier: platform_stage_b_script
+                    spec:
+                      shell: Bash
+                      executionTarget: {}
+                      source:
+                        type: Inline
+                        spec:
+                          script: echo platform-stage-b
+                      environmentVariables: []
+                      outputVariables: []
+                    timeout: 10m

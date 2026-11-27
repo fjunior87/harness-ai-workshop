@@ -23,6 +23,7 @@ export MY_HARNESS_SAT="<service account token>"
 ```
 
 3. A delegate tagged **`workshop`** (needed for payment-api and shell pipeline runs).
+4. For **flexible-templates**: account feature flags `PIE_FLEXIBLE_TEMPLATES` and `PIE_FLEXIBLE_TEMPLATES_PHASE2` (ask Harness support).
 
 ## Run
 
@@ -36,6 +37,8 @@ This runs:
 1. `template-sprawl/seed.sh` — near-duplicate approval templates + pipelines  
 2. `payment-api-deployments/seed.sh` — payment-api CD demo + mixed executions  
 3. `analyze-error/seed.sh` — broken ShellScript pipeline for Analyze Error / Help me fix YAML  
+4. `flexible-templates/seed.sh` — Stage + Pipeline templates with empty insert blocks + consumers  
+
 
 Teardown everything:
 

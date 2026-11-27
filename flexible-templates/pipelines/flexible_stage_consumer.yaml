@@ -1,0 +1,23 @@
+pipeline:
+  name: Flexible Stage Consumer
+  identifier: flexible_stage_consumer
+  projectIdentifier: __PROJECT_IDENTIFIER__
+  orgIdentifier: __ORG_IDENTIFIER__
+  tags:
+    workshop: flexible-templates
+  stages:
+    - stage:
+        name: Flexible Custom Stage
+        identifier: flexible_custom_stage
+        tags: {}
+        template:
+          templateRef: flexible_stage_with_insert
+          versionLabel: "1"
+          templateInputs:
+            type: Custom
+            spec:
+              execution:
+                steps:
+                  - insert:
+                      identifier: insert_steps
+                      steps: <+input>

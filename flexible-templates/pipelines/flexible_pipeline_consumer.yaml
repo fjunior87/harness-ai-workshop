@@ -1,0 +1,15 @@
+pipeline:
+  name: Flexible Pipeline Consumer
+  identifier: flexible_pipeline_consumer
+  projectIdentifier: __PROJECT_IDENTIFIER__
+  orgIdentifier: __ORG_IDENTIFIER__
+  tags:
+    workshop: flexible-templates
+  template:
+    templateRef: flexible_pipeline_with_insert
+    versionLabel: "1"
+    templateInputs:
+      stages:
+        - insert:
+            identifier: insert_stages
+            stages: <+input>

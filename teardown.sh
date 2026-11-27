@@ -9,17 +9,22 @@ echo " Workshop teardown (all labs)"
 echo "========================================"
 echo
 
-echo ">>> Lab 3/3 teardown: analyze-error"
+echo ">>> Lab 4/4 teardown: flexible-templates"
+echo
+"${ROOT_DIR}/flexible-templates/teardown.sh"
+
+echo
+echo ">>> Lab 3/4 teardown: analyze-error"
 echo
 "${ROOT_DIR}/analyze-error/teardown.sh"
 
 echo
-echo ">>> Lab 2/3 teardown: payment-api-deployments"
+echo ">>> Lab 2/4 teardown: payment-api-deployments"
 echo
 "${ROOT_DIR}/payment-api-deployments/teardown.sh"
 
 echo
-echo ">>> Lab 1/3 teardown: template-sprawl"
+echo ">>> Lab 1/4 teardown: template-sprawl"
 echo
 "${ROOT_DIR}/template-sprawl/teardown.sh"
 

@@ -1,0 +1,47 @@
+template:
+  name: Flexible Stage With Insert
+  identifier: flexible_stage_with_insert
+  versionLabel: "1"
+  type: Stage
+  projectIdentifier: __PROJECT_IDENTIFIER__
+  orgIdentifier: __ORG_IDENTIFIER__
+  tags:
+    workshop: flexible-templates
+    purpose: flexible-insert
+  spec:
+    type: Custom
+    spec:
+      execution:
+        steps:
+          - step:
+              type: ShellScript
+              name: Platform Start
+              identifier: platform_start
+              spec:
+                shell: Bash
+                executionTarget: {}
+                source:
+                  type: Inline
+                  spec:
+                    script: echo platform-start
+                environmentVariables: []
+                outputVariables: []
+              timeout: 10m
+          - insert:
+              name: Insert Steps
+              identifier: insert_steps
+              steps: <+input>
+          - step:
+              type: ShellScript
+              name: Platform End
+              identifier: platform_end
+              spec:
+                shell: Bash
+                executionTarget: {}
+                source:
+                  type: Inline
+                  spec:
+                    script: echo platform-end
+                environmentVariables: []
+                outputVariables: []
+              timeout: 10m
