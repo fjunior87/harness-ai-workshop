@@ -21,6 +21,14 @@ Use an `account.` or `org.` prefix if the connector isn't project-scoped. The se
 
 Re-running the seed in the same namespace preserves the file in Harness Code (including participant edits) and the existing inventory. It rotates the client SSH key and restarts the target pod, so don't re-seed during a pipeline run. The private key is uploaded through stdin to a project-scoped Harness text secret and removed from the local scratch directory on exit. Only the public key is sent to Kubernetes.
 
+## Override the greeting in IaCM
+
+1. In the lab project, open **IaCM → Playbooks → Workshop Ansible Hello World → Variables**.
+2. Under **Ansible Variables**, add a **String** named `workshop_greeting`, set its value (for example, `Hello from my workshop!`), and select **Save Changes**.
+3. Run **IaCM Ansible Provision** again. **Run Hello World** now logs your greeting. Remove the variable to use the playbook default again. Use non-sensitive text because the greeting appears in the logs.
+
+If you seeded the lab before the greeting was configurable, commit the updated `hello-world.yml` to your Harness Code repo. Re-seeding does not overwrite an existing file.
+
 ## Cleanup
 
 Delete in dependency order in the Harness project: pipeline `iacm_ansible_provision`, registered playbook `iacm_ansible_workshop_playbook`, inventory `iacm_ansible_workshop_inventory`, and secret `iacm_ansible_workshop_key`. Keep the `iacm-ansible-workshop` repo if you want to retain participant commits; otherwise delete it as well.
