@@ -1,0 +1,33 @@
+pipeline:
+  name: IaCM Ansible Provision
+  identifier: iacm_ansible_provision
+  orgIdentifier: __ORG_IDENTIFIER__
+  projectIdentifier: __PROJECT_IDENTIFIER__
+  tags:
+    workshop: iacm-ansible
+  stages:
+    - stage:
+        name: Configure Workshop Target
+        identifier: Configure_Workshop_Target
+        type: IACM
+        spec:
+          infrastructure:
+            type: KubernetesDirect
+            spec:
+              connectorRef: __K8S_CONNECTOR__
+              namespace: __K8S_NAMESPACE__
+              os: Linux
+              automountServiceAccountToken: false
+          playbooks:
+            - iacm_ansible_workshop_playbook
+          inventories:
+            - iacm_ansible_workshop_inventory
+          execution:
+            steps:
+              - step:
+                  name: Run Hello World
+                  identifier: Run_Hello_World
+                  type: IACMAnsiblePlugin
+                  spec:
+                    command: run
+                    timeout: 10m

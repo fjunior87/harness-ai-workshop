@@ -1,6 +1,6 @@
 # Workshop seeds
 
-Single entry point for attendees. Seeds use the **[Harness CLI](https://github.com/harness/cli)** (not raw curl).
+Single entry point for the core labs. Seeds use the **[Harness CLI](https://github.com/harness/cli)**; the optional IaCM Ansible lab also uses Harness APIs for operations the CLI does not provide.
 
 ## Prerequisites
 
@@ -54,6 +54,10 @@ WAIT_TIMEOUT_S=600 ./seed.sh   # longer CLI --follow timeout
 ```
 
 You can still run an individual lab from its folder. See each lab’s README for prompts.
+
+### Optional: IaCM with Ansible
+
+Run [`./iacm-ansible/seed.sh`](iacm-ansible/README.md) to seed the Linux SSH target and the IaCM Ansible Provision pipeline. This lab has its own Kubernetes prerequisites and cleanup; the root seed and teardown do not run it.
 
 ### Auth note
 
