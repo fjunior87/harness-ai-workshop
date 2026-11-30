@@ -17,11 +17,23 @@ INVENTORY = "iacm_ansible_workshop_inventory"
 PLAYBOOK = "iacm_ansible_workshop_playbook"
 CODE = "/gateway/code/api/v1/repos"
 ANSIBLE = "/gateway/iacm/api/orgs/testorg/projects/testproject/ansible"
+INVENTORY_ROUTE = f"{ANSIBLE}/inventory/{INVENTORY}"
+GROUP_ROUTE = f"{INVENTORY_ROUTE}/groups/workshop"
+VARS_ROUTE = f"{INVENTORY_ROUTE}/vars"
+KEY_FILE = "/harness/workshop_ssh_key"
+KEY_VAR = "ansible_ssh_private_key_file"
+KEY_UUID = "f164c2ae-df3d-41da-83cb-664cb3d6cc05"
+OTHER_UUID = "d0674a66-8f84-4e2f-9ca5-b15728dc41e4"
+OTHER_VAR = {"key": "ansible_user", "value": "workshop", "value_type": "string", "uuid": OTHER_UUID}
 
 
 def stub(command, args):
     mode = os.environ["STUB_MODE"]
     scratch = Path(os.environ["TMPDIR"])
+    existing = mode in {"again", "legacy", "repair-not-saved"}
+    group_update = scratch.parent / "group-updated"
+    vars_created = scratch.parent / "inventory-vars-created"
+    key_var = {"key": KEY_VAR, "value": SECRET, "value_type": "secret", "file_name": KEY_FILE}
 
     def event(name):
         with Path(os.environ["STUB_EVENTS"]).open("a") as log:
@@ -47,42 +59,62 @@ def stub(command, args):
             assert query["orgIdentifier"] == ["testorg"]
             assert query["projectIdentifier"] == ["testproject"]
             if path == f"{CODE}/{REPO}":
-                status, response = {
-                    "fresh": (404, {}), "again": (200, {"default_branch": "workshop/main"}),
-                    "forbidden": (403, {}), "missing-file": (404, {}),
-                }[mode]
+                if existing:
+                    response = {"default_branch": "workshop/main"}
+                else:
+                    status = 403 if mode == "forbidden" else 404
             elif (method, path) == ("POST", CODE):
                 assert payload["identifier"] == REPO and payload["readme"] and not payload["is_public"]
                 status, response = 201, {"default_branch": "main"}
             elif path == f"{CODE}/{REPO}/content/hello-world.yml":
-                assert query["git_ref"] == ["workshop/main" if mode == "again" else "main"]
-                status = 200 if mode == "again" else 404
+                assert query["git_ref"] == ["workshop/main" if existing else "main"]
+                status = 200 if existing else 404
             elif (method, path) == ("POST", f"{CODE}/{REPO}/commits"):
                 assert payload["branch"] == "main"
                 assert payload["actions"] == [{"action": "CREATE", "encoding": "utf8", "path": "hello-world.yml",
                                                "payload": (LAB / "hello-world.yml").read_text()}]
             else:
                 raise AssertionError("Unexpected Code request")
-        elif (method, path) == ("GET", f"{ANSIBLE}/inventory/{INVENTORY}"):
-            status = 200 if mode == "again" else 404
-        elif (method, path) == ("GET", f"{ANSIBLE}/inventory/{INVENTORY}/hosts"):
+        elif (method, path) == ("GET", INVENTORY_ROUTE):
+            if existing or (scratch.parent / "inventory-created").exists():
+                # IaCM returns maps on read, even though it takes arrays on write.
+                group_vars = {OTHER_UUID: OTHER_VAR}
+                if mode in {"legacy", "repair-not-saved"} and not group_update.exists():
+                    group_vars[KEY_UUID] = dict(key_var, uuid=KEY_UUID, file_name=None)
+                response = {"data": {"groups": {"workshop": {
+                    "name": "workshop", "hosts": {HOST: None}, "vars": group_vars,
+                }}}}
+            else:
+                status = 404
+        elif (method, path) == ("GET", f"{INVENTORY_ROUTE}/hosts"):
             response = {"hosts": [{"host_address": HOST}]}
         elif (method, path) == ("POST", f"{ANSIBLE}/inventory"):
             assert payload["identifier"] == INVENTORY and payload["type"] == "manual"
             group, = payload["groups"]
             assert group["identifier"] == "workshop" and group["hosts"] == [HOST]
-            variables = {var.pop("key"): var for var in group["vars"]}
+            variables = {var["key"]: var for var in group["vars"]}
             assert variables["ansible_port"]["value"] == "2222"
-            assert variables["ansible_ssh_private_key_file"] == {
-                "value": SECRET, "value_type": "secret", "file_name": "/harness/workshop_ssh_key",
-            }
+            assert KEY_VAR not in variables
+            (scratch.parent / "inventory-created").touch()
             status = 201
+        elif (method, path) == ("GET", VARS_ROUTE):
+            if mode == "again" or vars_created.exists():
+                response = {"vars": [dict(key_var, uuid=KEY_UUID,
+                                          file_name=None if mode == "repair-not-saved" else KEY_FILE)]}
+        elif (method, path) == ("POST", VARS_ROUTE):
+            assert payload == {"vars": [key_var]}
+            vars_created.touch()
+            status = 201
+        elif (method, path) == ("PUT", GROUP_ROUTE):
+            assert vars_created.exists()
+            assert payload == {"name": "workshop", "hosts": [HOST], "vars": [OTHER_VAR]}
+            group_update.touch()
         elif (method, path) == ("GET", f"{ANSIBLE}/playbook/{PLAYBOOK}"):
-            status = 200 if mode == "again" else 404
+            status = 200 if existing else 404
         elif (method, path) in {("POST", f"{ANSIBLE}/playbook"), ("PUT", f"{ANSIBLE}/playbook/{PLAYBOOK}")}:
             assert payload.get("identifier") == (PLAYBOOK if method == "POST" else None)
             assert payload["repository"] == REPO and payload["repository_path"] == "hello-world.yml"
-            assert payload["repository_branch"] == ("workshop/main" if mode == "again" else "main")
+            assert payload["repository_branch"] == ("workshop/main" if existing else "main")
             assert not payload.get("repository_connector")
         elif (method, path) == ("GET", f"{ANSIBLE}/file"):
             assert parse_qs(url.query) == {"resource_type": ["playbook"], "identifier": [PLAYBOOK]}
@@ -97,7 +129,7 @@ def stub(command, args):
         assert args[args.index("--org") + 1] == "testorg"
         assert args[args.index("--project") + 1] == "testproject"
         if verb == "get":
-            sys.exit(0 if mode == "again" else 1)
+            sys.exit(0 if existing else 1)
         elif noun == "secret":
             assert identifier == SECRET and args[args.index("-f") + 1] == "-"
             assert args[args.index("--level") + 1] == "project"
@@ -158,17 +190,37 @@ class SeedTest(unittest.TestCase):
         result, events = self.run_seed("fresh")
         self.assertEqual(result.returncode, 0, result.stderr)
         order = [f"POST {CODE}", f"POST {CODE}/{REPO}/commits", "harness create secret", "kubectl rollout",
-                 f"POST {ANSIBLE}/inventory", f"POST {ANSIBLE}/playbook", f"GET {ANSIBLE}/file", "harness create pipeline"]
+                 f"POST {ANSIBLE}/inventory", f"POST {VARS_ROUTE}", f"POST {ANSIBLE}/playbook",
+                 f"GET {ANSIBLE}/file", "harness create pipeline"]
         self.assertEqual([event for event in events if event in order], order)
+        self.assertNotIn(f"PUT {GROUP_ROUTE}", events)
         self.assertNotIn("harness execute pipeline", events)
 
     def test_rerun_preserves_existing_repo_and_inventory_and_rotates_key(self):
         result, events = self.run_seed("again")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(any(event.startswith("POST ") for event in events))
+        self.assertNotIn(f"PUT {GROUP_ROUTE}", events)
         self.assertIn("harness update secret", events)
         self.assertIn(f"PUT {ANSIBLE}/playbook/{PLAYBOOK}", events)
         self.assertIn("harness update pipeline", events)
+
+    def test_rerun_repairs_missing_key_path_without_recreating_inventory(self):
+        result, events = self.run_seed("legacy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(f"POST {ANSIBLE}/inventory", events)
+        create = events.index(f"POST {VARS_ROUTE}")
+        self.assertEqual(events[create + 1:create + 4],
+                         [f"GET {VARS_ROUTE}", f"PUT {GROUP_ROUTE}", f"GET {INVENTORY_ROUTE}"])
+        self.assertLess(create + 3, events.index("harness update secret"))
+
+    def test_rerun_stops_before_rotating_key_if_path_did_not_persist(self):
+        result, events = self.run_seed("repair-not-saved")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("IaCM did not return the expected workshop SSH key file variable", result.stderr)
+        self.assertEqual(events[-2:], [f"POST {VARS_ROUTE}", f"GET {VARS_ROUTE}"])
+        self.assertNotIn(f"PUT {GROUP_ROUTE}", events)
+        self.assertNotIn("harness update secret", events)
 
     def test_forbidden_repo_does_not_get_treated_as_missing(self):
         result, events = self.run_seed("forbidden")

@@ -19,7 +19,7 @@ export IACM_ANSIBLE_CONNECTOR=workshop_k8s
 
 Use an `account.` or `org.` prefix if the connector isn't project-scoped. The seed stops once resources are ready; it never starts a pipeline execution. In the same Harness project, run **IaCM Ansible Provision** and check **Run Hello World** for `Hello, world from Harness IaCM and Ansible!` and a recap with one successful host.
 
-Re-running the seed in the same namespace preserves the file in Harness Code (including participant edits) and the existing inventory. It rotates the client SSH key and restarts the target pod, so don't re-seed during a pipeline run. The private key is uploaded through stdin to a project-scoped Harness text secret and removed from the local scratch directory on exit. Only the public key is sent to Kubernetes.
+Re-running the seed in the same namespace preserves the Harness Code file and inventory. It migrates the older workshop group's SSH key variable to the inventory's **Variables** tab so IaCM writes the referenced secret to a file at runtime. It also rotates the client SSH key and restarts the target pod, so don't re-seed during a pipeline run. The private key is uploaded through stdin to a project-scoped Harness text secret and removed from the local scratch directory on exit. Only the public key is sent to Kubernetes.
 
 ## Override the greeting in IaCM
 

@@ -36,6 +36,7 @@ TARGET=iacm-ansible-target
 HOST="${TARGET}.${NAMESPACE}.svc"
 SECRET=iacm_ansible_workshop_key
 INVENTORY=iacm_ansible_workshop_inventory
+SSH_KEY_FILE=/harness/workshop_ssh_key
 PLAYBOOK=iacm_ansible_workshop_playbook
 PIPELINE=iacm_ansible_provision
 REPO=iacm-ansible-workshop
@@ -84,6 +85,51 @@ upsert_playbook() {
   [[ "${HTTP_STATUS}" != 404 ]] || fail 'IaCM could not read the registered playbook from Harness Code.'
 }
 
+ensure_inventory_key_file() {
+  local route="${ANSIBLE}/inventory/${INVENTORY}" group_update
+  local key_file='[.vars[]? | select(.key == "ansible_ssh_private_key_file")]'
+
+  # Older seeds put the key in the group, where IaCM drops file_name. Only
+  # remove that seed-managed entry; group vars override inventory-level vars.
+  api GET "${route}"
+  [[ "${HTTP_STATUS}" == 200 ]] && jq -e --arg host "${HOST}" \
+    '.data.groups.workshop.hosts | has($host)' "${WORK_DIR}/response" >/dev/null ||
+    fail 'Could not find the target host in the workshop inventory group.'
+  group_update="$(jq -cr --arg secret "${SECRET}" --arg file "${SSH_KEY_FILE}" '
+    .data.groups.workshop as $group |
+    ($group | '"${key_file}"') as $keys |
+    if ($keys | length) == 0 then empty
+    elif ($keys | length) == 1 and ($keys[0] |
+      .value_type == "secret" and .value == $secret and
+      ((.file_name // "") == "" or .file_name == $file)) then
+      $group | {name, hosts: (.hosts | keys),
+        vars: [.vars[] | select(.key != "ansible_ssh_private_key_file")]}
+    else error("unexpected workshop group SSH key variable") end
+  ' "${WORK_DIR}/response")" || fail 'The workshop group has a customized SSH key variable; not overwriting it.'
+
+  api GET "${route}/vars"
+  [[ "${HTTP_STATUS}" == 200 ]] || fail 'Could not read the workshop inventory variables.'
+  if jq -e "${key_file} | length == 0" "${WORK_DIR}/response" >/dev/null; then
+    printf 'Setting the workshop SSH key file path in IaCM...\n'
+    jq -n --arg secret "${SECRET}" --arg file "${SSH_KEY_FILE}" '{vars:[
+      {key:"ansible_ssh_private_key_file",value:$secret,value_type:"secret",file_name:$file}
+    ]}' | api POST "${route}/vars" --data-binary @-
+    api GET "${route}/vars"
+  fi
+  [[ "${HTTP_STATUS}" == 200 ]] && jq -e --arg secret "${SECRET}" --arg file "${SSH_KEY_FILE}" \
+    "${key_file}"' | length == 1 and (.[0] | .value_type == "secret" and .value == $secret and .file_name == $file)' \
+    "${WORK_DIR}/response" >/dev/null || fail 'IaCM did not return the expected workshop SSH key file variable.'
+
+  if [[ -n "${group_update}" ]]; then
+    printf 'Removing the superseded workshop group SSH key variable...\n'
+    printf '%s\n' "${group_update}" | api PUT "${route}/groups/workshop" --data-binary @-
+    api GET "${route}"
+    [[ "${HTTP_STATUS}" == 200 ]] && jq -e --arg host "${HOST}" \
+      '.data.groups.workshop | (.hosts | has($host)) and ('"${key_file}"' | length == 0)' \
+      "${WORK_DIR}/response" >/dev/null || fail 'IaCM did not remove the superseded workshop group SSH key variable.'
+  fi
+}
+
 # Verify the selected namespace before writing any Harness resources.
 "${KUBE[@]}" get namespace "${NAMESPACE}" -o name >/dev/null
 
@@ -96,6 +142,7 @@ else
   [[ "${HTTP_STATUS}" == 200 ]] && jq -e --arg host "${HOST}" \
     'any(.hosts[]; .host_address == $host)' "${WORK_DIR}/response" >/dev/null ||
     fail "Existing inventory does not contain ${HOST}; use its original namespace or reset the lab inventory."
+  ensure_inventory_key_file
 fi
 
 printf 'Preparing Harness Code repository %s...\n' "${REPO}"
@@ -137,14 +184,14 @@ sed -e "s|__SSH_PUBLIC_KEY__|$(<"${KEY}.pub")|" "${ROOT_DIR}/target.yaml" | "${K
 "${KUBE[@]}" rollout status "deployment/${TARGET}" --timeout=180s
 
 if [[ "${CREATE_INVENTORY}" == true ]]; then
-  jq -n --arg id "${INVENTORY}" --arg host "${HOST}" --arg key "${SECRET}" \
-    '{identifier:$id,name:"Workshop Ansible Target",type:"manual",data:"",
+  jq -n --arg id "${INVENTORY}" --arg host "${HOST}" \
+    '{identifier:$id,name:"Workshop Ansible Target",type:"manual",
       groups:[{identifier:"workshop",name:"workshop",hosts:[$host],vars:[
         {key:"ansible_user",value:"workshop",value_type:"string"},
         {key:"ansible_port",value:"2222",value_type:"string"},
-        {key:"ansible_ssh_private_key_file",value:$key,value_type:"secret",file_name:"/harness/workshop_ssh_key"},
         {key:"ansible_ssh_common_args",value:"-o StrictHostKeyChecking=accept-new",value_type:"string"}
       ]}]}' | api POST "${ANSIBLE}/inventory" --data-binary @-
+  ensure_inventory_key_file
 fi
 
 upsert_playbook "${BRANCH}"
