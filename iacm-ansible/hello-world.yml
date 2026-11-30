@@ -2,14 +2,12 @@
 - name: Say hello from the workshop target
   hosts: workshop
   gather_facts: false
-  vars:
-    workshop_greeting: Hello, world from Harness IaCM and Ansible!
   tasks:
     - name: Write and read a greeting on the Linux pod over SSH
       # raw works on the minimal SSH target without Python installed.
       ansible.builtin.raw: |
         set -eu
-        printf '%s\n' {{ workshop_greeting | quote }} > /tmp/workshop-hello.txt
+        printf '%s\n' {{ workshop_greeting | default('Hello, world from Harness IaCM and Ansible!') | quote }} > /tmp/workshop-hello.txt
         cat /tmp/workshop-hello.txt
       register: greeting
     - name: Show the remote greeting in the pipeline log
