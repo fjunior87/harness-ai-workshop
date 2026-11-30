@@ -1,6 +1,6 @@
 # Workshop seeds
 
-Single entry point for attendees. Seeds use the **[Harness CLI](https://github.com/harness/cli)** (not raw curl).
+Single entry point for all workshop labs. Seeds use the **[Harness CLI](https://github.com/harness/cli)**; the IaCM Ansible lab also uses Harness APIs for operations the CLI does not provide.
 
 ## Prerequisites
 
@@ -24,6 +24,13 @@ export MY_HARNESS_SAT="<service account token>"
 
 3. A delegate tagged **`workshop`** (needed for payment-api and shell pipeline runs).
 4. For **flexible-templates**: account feature flags `PIE_FLEXIBLE_TEMPLATES` and `PIE_FLEXIBLE_TEMPLATES_PHASE2` (ask Harness support).
+5. For **IaCM with Ansible**: see the [cluster, namespace, connector, and tool prerequisites](iacm-ansible/README.md#prerequisites). Set these before running the root seed:
+
+```bash
+export IACM_ANSIBLE_KUBE_CONTEXT=workshop-cluster
+export IACM_ANSIBLE_NAMESPACE=workshop-ansible
+export IACM_ANSIBLE_CONNECTOR=workshop_k8s
+```
 
 ## Run
 
@@ -34,17 +41,13 @@ chmod +x seed.sh teardown.sh */seed.sh */teardown.sh lib/harness_cli.sh
 
 This runs:
 
-1. `template-sprawl/seed.sh` — near-duplicate approval templates + pipelines  
-2. `payment-api-deployments/seed.sh` — payment-api CD demo + mixed executions  
-3. `analyze-error/seed.sh` — broken ShellScript pipeline for Analyze Error / Help me fix YAML  
-4. `flexible-templates/seed.sh` — Stage + Pipeline templates with empty insert blocks + consumers  
+1. `iacm-ansible/seed.sh` — Kubernetes SSH target, Ansible inventory and playbook, and Provision pipeline (created but not executed)
+2. `template-sprawl/seed.sh` — near-duplicate approval templates + pipelines
+3. `payment-api-deployments/seed.sh` — payment-api CD demo + mixed executions
+4. `analyze-error/seed.sh` — broken ShellScript pipeline for Analyze Error / Help me fix YAML
+5. `flexible-templates/seed.sh` — Stage + Pipeline templates with empty insert blocks + consumers
 
-
-Teardown everything:
-
-```bash
-./teardown.sh
-```
+Run `./teardown.sh` to remove the other labs, then follow the [IaCM Ansible cleanup instructions](iacm-ansible/README.md#cleanup) separately.
 
 ### Options
 
