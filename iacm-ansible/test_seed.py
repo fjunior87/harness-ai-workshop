@@ -11,7 +11,8 @@ from urllib.parse import parse_qs, urlsplit
 
 LAB = Path(__file__).resolve().parent
 HOST = "iacm-ansible-target.ansible-lab.svc"
-SECRET = "iacm_ansible_workshop_key"
+LEGACY_KEY_SECRET_ID = "iacm_ansible_workshop_key"
+KEY_SECRET_ID = "iacm_ansible_workshop_key_file"
 REPO = "iacm-ansible-workshop"
 INVENTORY = "iacm_ansible_workshop_inventory"
 PLAYBOOK = "iacm_ansible_workshop_playbook"
@@ -20,7 +21,9 @@ ANSIBLE = "/gateway/iacm/api/orgs/testorg/projects/testproject/ansible"
 INVENTORY_ROUTE = f"{ANSIBLE}/inventory/{INVENTORY}"
 GROUP_ROUTE = f"{INVENTORY_ROUTE}/groups/workshop"
 VARS_ROUTE = f"{INVENTORY_ROUTE}/vars"
-KEY_FILE = "/harness/workshop_ssh_key"
+SECRETS_API = "/gateway/ng/api/v2/secrets"
+FILE_ROUTE = f"{SECRETS_API}/files"
+KEY_FILE = "workshop_ssh_key"
 KEY_VAR = "ansible_ssh_private_key_file"
 KEY_UUID = "f164c2ae-df3d-41da-83cb-664cb3d6cc05"
 OTHER_UUID = "d0674a66-8f84-4e2f-9ca5-b15728dc41e4"
@@ -30,10 +33,11 @@ OTHER_VAR = {"key": "ansible_user", "value": "workshop", "value_type": "string",
 def stub(command, args):
     mode = os.environ["STUB_MODE"]
     scratch = Path(os.environ["TMPDIR"])
-    existing = mode in {"again", "legacy", "repair-not-saved"}
+    existing = mode in {"again", "legacy", "repair-not-saved", "absolute-path"}
+    existing_file = mode in {"again", "repair-not-saved"}
     group_update = scratch.parent / "group-updated"
     vars_created = scratch.parent / "inventory-vars-created"
-    key_var = {"key": KEY_VAR, "value": SECRET, "value_type": "secret", "file_name": KEY_FILE}
+    key_var = {"key": KEY_VAR, "value": KEY_SECRET_ID, "value_type": "secret", "file_name": KEY_FILE}
 
     def event(name):
         with Path(os.environ["STUB_EVENTS"]).open("a") as log:
@@ -53,7 +57,31 @@ def stub(command, args):
         event(f"{method} {path}")
         payload = json.load(sys.stdin) if "--data-binary" in args else None
         status, response = 200, {}
-        if path.startswith(CODE):
+        if "--data-binary" in args:
+            assert 'Content-Type: application/json' in args
+        if path.startswith(SECRETS_API):
+            assert parse_qs(url.query) == {"accountIdentifier": ["testaccount"], "orgIdentifier": ["testorg"],
+                                           "projectIdentifier": ["testproject"]}
+            assert 'Content-Type:' not in headers.read_text()
+            response = {"data": {"secret": {"identifier": KEY_SECRET_ID, "type": "SecretFile"}}}
+            if (method, path) == ("GET", f"{SECRETS_API}/{KEY_SECRET_ID}"):
+                if not existing_file:
+                    status, response = 400, {"code": "RESOURCE_NOT_FOUND_EXCEPTION"}
+            else:
+                expected = ("PUT", f"{FILE_ROUTE}/{KEY_SECRET_ID}") if existing_file else ("POST", FILE_ROUTE)
+                assert (method, path) == expected
+                assert 'Content-Type: application/json' not in args and "--data-binary" not in args
+                key, = scratch.glob("*/id_ed25519")
+                assert key.stat().st_mode & 0o077 == 0
+                assert args[args.index("--form") + 1] == f'file=@"{key}"'
+                spec = args[args.index("--form-string") + 1]
+                assert spec.startswith("spec=") and json.loads(spec[5:]) == {"secret": {
+                    "identifier": KEY_SECRET_ID, "type": "SecretFile", "name": "Workshop Ansible SSH Key File",
+                    "orgIdentifier": "testorg", "projectIdentifier": "testproject",
+                    "spec": {"secretManagerIdentifier": "harnessSecretManager"},
+                }}
+                status = 200 if existing_file else 201
+        elif path.startswith(CODE):
             query = parse_qs(url.query)
             assert query["accountIdentifier"] == ["testaccount"]
             assert query["orgIdentifier"] == ["testorg"]
@@ -80,7 +108,7 @@ def stub(command, args):
                 # IaCM returns maps on read, even though it takes arrays on write.
                 group_vars = {OTHER_UUID: OTHER_VAR}
                 if mode in {"legacy", "repair-not-saved"} and not group_update.exists():
-                    group_vars[KEY_UUID] = dict(key_var, uuid=KEY_UUID, file_name=None)
+                    group_vars[KEY_UUID] = dict(key_var, uuid=KEY_UUID, value=LEGACY_KEY_SECRET_ID, file_name=None)
                 response = {"data": {"groups": {"workshop": {
                     "name": "workshop", "hosts": {HOST: None}, "vars": group_vars,
                 }}}}
@@ -101,10 +129,15 @@ def stub(command, args):
             if mode == "again" or vars_created.exists():
                 response = {"vars": [dict(key_var, uuid=KEY_UUID,
                                           file_name=None if mode == "repair-not-saved" else KEY_FILE)]}
-        elif (method, path) == ("POST", VARS_ROUTE):
-            assert payload == {"vars": [key_var]}
+            elif mode == "absolute-path":
+                response = {"vars": [dict(key_var, uuid=KEY_UUID, value=LEGACY_KEY_SECRET_ID,
+                                          file_name=f"/harness/{KEY_FILE}"), OTHER_VAR]}
+        elif path == VARS_ROUTE and method in {"POST", "PUT"}:
+            expected_var = dict(key_var, uuid=KEY_UUID) if mode == "absolute-path" else key_var
+            assert method == ("PUT" if mode == "absolute-path" else "POST")
+            assert payload == {"vars": [expected_var]}
             vars_created.touch()
-            status = 201
+            status = 200 if method == "PUT" else 201
         elif (method, path) == ("PUT", GROUP_ROUTE):
             assert vars_created.exists()
             assert payload == {"name": "workshop", "hosts": [HOST], "vars": [OTHER_VAR]}
@@ -130,14 +163,6 @@ def stub(command, args):
         assert args[args.index("--project") + 1] == "testproject"
         if verb == "get":
             sys.exit(0 if existing else 1)
-        elif noun == "secret":
-            assert identifier == SECRET and args[args.index("-f") + 1] == "-"
-            assert args[args.index("--level") + 1] == "project"
-            key, = scratch.glob("*/id_ed25519")
-            assert key.stat().st_mode & 0o077 == 0
-            secret = json.load(sys.stdin)["secret"]
-            assert secret["type"] == "SecretText" and secret["identifier"] == SECRET
-            assert secret["spec"]["value"] == key.read_text()
         elif noun == "pipeline":
             rendered = Path(args[args.index("-f") + 1]).read_text()
             for text in ("projectIdentifier: testproject", "orgIdentifier: testorg", "namespace: ansible-lab",
@@ -189,7 +214,7 @@ class SeedTest(unittest.TestCase):
     def test_fresh_seed_connects_resources_before_creating_pipeline(self):
         result, events = self.run_seed("fresh")
         self.assertEqual(result.returncode, 0, result.stderr)
-        order = [f"POST {CODE}", f"POST {CODE}/{REPO}/commits", "harness create secret", "kubectl rollout",
+        order = [f"POST {CODE}", f"POST {CODE}/{REPO}/commits", f"POST {FILE_ROUTE}", "kubectl rollout",
                  f"POST {ANSIBLE}/inventory", f"POST {VARS_ROUTE}", f"POST {ANSIBLE}/playbook",
                  f"GET {ANSIBLE}/file", "harness create pipeline"]
         self.assertEqual([event for event in events if event in order], order)
@@ -201,7 +226,7 @@ class SeedTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(any(event.startswith("POST ") for event in events))
         self.assertNotIn(f"PUT {GROUP_ROUTE}", events)
-        self.assertIn("harness update secret", events)
+        self.assertIn(f"PUT {FILE_ROUTE}/{KEY_SECRET_ID}", events)
         self.assertIn(f"PUT {ANSIBLE}/playbook/{PLAYBOOK}", events)
         self.assertIn("harness update pipeline", events)
 
@@ -212,7 +237,18 @@ class SeedTest(unittest.TestCase):
         create = events.index(f"POST {VARS_ROUTE}")
         self.assertEqual(events[create + 1:create + 4],
                          [f"GET {VARS_ROUTE}", f"PUT {GROUP_ROUTE}", f"GET {INVENTORY_ROUTE}"])
-        self.assertLess(create + 3, events.index("harness update secret"))
+        self.assertLess(events.index(f"POST {FILE_ROUTE}"), create)
+        self.assertLess(create + 3, events.index("kubectl apply"))
+
+    def test_rerun_replaces_the_legacy_secret_reference_and_absolute_filename(self):
+        result, events = self.run_seed("absolute-path")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        update = events.index(f"PUT {VARS_ROUTE}")
+        self.assertLess(events.index(f"POST {FILE_ROUTE}"), update)
+        self.assertEqual(events[update + 1], f"GET {VARS_ROUTE}")
+        self.assertLess(update + 1, events.index("kubectl apply"))
+        self.assertNotIn(f"POST {ANSIBLE}/inventory", events)
+        self.assertFalse(any(LEGACY_KEY_SECRET_ID == event.split("/")[-1] for event in events))
 
     def test_rerun_stops_before_rotating_key_if_path_did_not_persist(self):
         result, events = self.run_seed("repair-not-saved")
@@ -220,7 +256,8 @@ class SeedTest(unittest.TestCase):
         self.assertIn("IaCM did not return the expected workshop SSH key file variable", result.stderr)
         self.assertEqual(events[-2:], [f"POST {VARS_ROUTE}", f"GET {VARS_ROUTE}"])
         self.assertNotIn(f"PUT {GROUP_ROUTE}", events)
-        self.assertNotIn("harness update secret", events)
+        self.assertNotIn(f"PUT {FILE_ROUTE}/{KEY_SECRET_ID}", events)
+        self.assertNotIn("kubectl apply", events)
 
     def test_forbidden_repo_does_not_get_treated_as_missing(self):
         result, events = self.run_seed("forbidden")

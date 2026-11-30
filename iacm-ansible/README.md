@@ -1,6 +1,6 @@
 # IaCM with Ansible: Hello World
 
-Seed a private Harness Code repo, an IaCM playbook registration and static inventory, a project SSH secret, and a Provision pipeline. The playbook connects to a Linux pod over SSH, writes a greeting on the target, and shows it in the Harness logs. No Terraform workspace is needed; the seed creates the target before the pipeline runs.
+Seed a private Harness Code repo, an IaCM playbook registration and static inventory, a project File secret for SSH, and a Provision pipeline. The playbook connects to a Linux pod over SSH, writes a greeting on the target, and shows it in the Harness logs. No Terraform workspace is needed; the seed creates the target before the pipeline runs.
 
 ## Prerequisites
 
@@ -19,7 +19,9 @@ export IACM_ANSIBLE_CONNECTOR=workshop_k8s
 
 Use an `account.` or `org.` prefix if the connector isn't project-scoped. The seed stops once resources are ready; it never starts a pipeline execution. In the same Harness project, run **IaCM Ansible Provision** and check **Run Hello World** for `Hello, world from Harness IaCM and Ansible!` and a recap with one successful host.
 
-Re-running the seed in the same namespace preserves the Harness Code file and inventory. It migrates the older workshop group's SSH key variable to the inventory's **Variables** tab so IaCM writes the referenced secret to a file at runtime. It also rotates the client SSH key and restarts the target pod, so don't re-seed during a pipeline run. The private key is uploaded through stdin to a project-scoped Harness text secret and removed from the local scratch directory on exit. Only the public key is sent to Kubernetes.
+Re-running the seed preserves the Harness Code file and migrates the old workshop SSH key setting to the inventory's **Variables** tab if needed. The variable references a project File secret and uses the relative filename `workshop_ssh_key`: the runner adds `/harness/` itself. The legacy Text secret is left intact.
+
+Each seed run rotates the client SSH key and restarts the target pod, so don't re-seed during a pipeline run. The private key is uploaded directly to Harness and removed from local scratch on exit. Only the public key is sent to Kubernetes.
 
 ## Override the greeting in IaCM
 
@@ -31,7 +33,7 @@ If you seeded the lab before the greeting was configurable, commit the updated `
 
 ## Cleanup
 
-Delete in dependency order in the Harness project: pipeline `iacm_ansible_provision`, registered playbook `iacm_ansible_workshop_playbook`, inventory `iacm_ansible_workshop_inventory`, and secret `iacm_ansible_workshop_key`. Keep the `iacm-ansible-workshop` repo if you want to retain participant commits; otherwise delete it as well.
+Delete in dependency order in the Harness project: pipeline `iacm_ansible_provision`, registered playbook `iacm_ansible_workshop_playbook`, inventory `iacm_ansible_workshop_inventory`, and File secret `iacm_ansible_workshop_key_file`. If present and no longer referenced, also remove the legacy Text secret `iacm_ansible_workshop_key`. Keep the `iacm-ansible-workshop` repo if you want to retain participant commits; otherwise delete it as well.
 
 Remove only the lab workload and service, not the namespace:
 

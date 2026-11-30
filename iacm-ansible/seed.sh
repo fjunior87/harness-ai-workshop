@@ -34,15 +34,18 @@ done
 
 TARGET=iacm-ansible-target
 HOST="${TARGET}.${NAMESPACE}.svc"
-SECRET=iacm_ansible_workshop_key
+LEGACY_KEY_SECRET_ID=iacm_ansible_workshop_key
 INVENTORY=iacm_ansible_workshop_inventory
-SSH_KEY_FILE=/harness/workshop_ssh_key
+KEY_SECRET_ID=iacm_ansible_workshop_key_file
+# The Ansible runner uses /harness as the base for the inventory file name.
+SSH_KEY_FILE=workshop_ssh_key
 PLAYBOOK=iacm_ansible_workshop_playbook
 PIPELINE=iacm_ansible_provision
 REPO=iacm-ansible-workshop
 PLAYBOOK_FILE=hello-world.yml
 KUBE=(kubectl --context "${IACM_ANSIBLE_KUBE_CONTEXT}" --namespace "${NAMESPACE}")
 CODE=/gateway/code/api/v1/repos
+SECRETS_API=/gateway/ng/api/v2/secrets
 SCOPE_QUERY="accountIdentifier=${ACCOUNT_ID}&orgIdentifier=${ORG_ID}&projectIdentifier=${PROJECT_ID}"
 ANSIBLE="/gateway/iacm/api/orgs/${ORG_ID}/projects/${PROJECT_ID}/ansible"
 
@@ -50,7 +53,7 @@ WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/iacm-ansible.XXXXXXXX")"
 trap 'rm -f -- "${WORK_DIR}/headers" "${WORK_DIR}/response" "${WORK_DIR}/id_ed25519" "${WORK_DIR}/id_ed25519.pub" "${WORK_DIR}/pipeline.yaml"; rmdir "${WORK_DIR}"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-printf 'x-api-key: %s\nHarness-Account: %s\nContent-Type: application/json\n' \
+printf 'x-api-key: %s\nHarness-Account: %s\n' \
   "${HARNESS_API_KEY}" "${ACCOUNT_ID}" >"${WORK_DIR}/headers"
 
 # Use REST for IaCM writes and to initialize and seed the Harness Code repository.
@@ -58,6 +61,9 @@ printf 'x-api-key: %s\nHarness-Account: %s\nContent-Type: application/json\n' \
 api() {
   local method="$1" route="$2"
   shift 2
+  if [[ "${1:-}" == --data-binary ]]; then
+    set -- --header 'Content-Type: application/json' "$@"
+  fi
   HTTP_STATUS="$(curl -q --silent --show-error --proto '=https' --max-time 60 \
     --request "${method}" --header "@${WORK_DIR}/headers" \
     --output "${WORK_DIR}/response" --write-out '%{http_code}' \
@@ -65,6 +71,14 @@ api() {
   case "${HTTP_STATUS}" in
     2??) ;;
     404) [[ "${method}" == GET ]] || fail "${method} ${route}: HTTP ${HTTP_STATUS}." ;;
+    400)
+      if [[ "${method}" == GET && "${route}" == "${SECRETS_API}/${KEY_SECRET_ID}?${SCOPE_QUERY}" ]] &&
+        jq -e '.code == "RESOURCE_NOT_FOUND_EXCEPTION"' "${WORK_DIR}/response" >/dev/null; then
+        HTTP_STATUS=404
+      else
+        fail "${method} ${route}: HTTP ${HTTP_STATUS}."
+      fi
+      ;;
     *) fail "${method} ${route}: HTTP ${HTTP_STATUS}." ;;
   esac
 }
@@ -86,7 +100,7 @@ upsert_playbook() {
 }
 
 ensure_inventory_key_file() {
-  local route="${ANSIBLE}/inventory/${INVENTORY}" group_update
+  local route="${ANSIBLE}/inventory/${INVENTORY}" group_update update method
   local key_file='[.vars[]? | select(.key == "ansible_ssh_private_key_file")]'
 
   # Older seeds put the key in the group, where IaCM drops file_name. Only
@@ -95,13 +109,13 @@ ensure_inventory_key_file() {
   [[ "${HTTP_STATUS}" == 200 ]] && jq -e --arg host "${HOST}" \
     '.data.groups.workshop.hosts | has($host)' "${WORK_DIR}/response" >/dev/null ||
     fail 'Could not find the target host in the workshop inventory group.'
-  group_update="$(jq -cr --arg secret "${SECRET}" --arg file "${SSH_KEY_FILE}" '
+  group_update="$(jq -cr --arg secret "${LEGACY_KEY_SECRET_ID}" --arg file "${SSH_KEY_FILE}" '
     .data.groups.workshop as $group |
     ($group | '"${key_file}"') as $keys |
     if ($keys | length) == 0 then empty
     elif ($keys | length) == 1 and ($keys[0] |
       .value_type == "secret" and .value == $secret and
-      ((.file_name // "") == "" or .file_name == $file)) then
+      ((.file_name // "") == "" or .file_name == ("/harness/" + $file))) then
       $group | {name, hosts: (.hosts | keys),
         vars: [.vars[] | select(.key != "ansible_ssh_private_key_file")]}
     else error("unexpected workshop group SSH key variable") end
@@ -109,14 +123,28 @@ ensure_inventory_key_file() {
 
   api GET "${route}/vars"
   [[ "${HTTP_STATUS}" == 200 ]] || fail 'Could not read the workshop inventory variables.'
-  if jq -e "${key_file} | length == 0" "${WORK_DIR}/response" >/dev/null; then
-    printf 'Setting the workshop SSH key file path in IaCM...\n'
-    jq -n --arg secret "${SECRET}" --arg file "${SSH_KEY_FILE}" '{vars:[
-      {key:"ansible_ssh_private_key_file",value:$secret,value_type:"secret",file_name:$file}
-    ]}' | api POST "${route}/vars" --data-binary @-
+  update="$(jq -cr --arg legacy "${LEGACY_KEY_SECRET_ID}" --arg secret "${KEY_SECRET_ID}" --arg file "${SSH_KEY_FILE}" '
+    '"${key_file}"' as $keys |
+    {key:"ansible_ssh_private_key_file",value:$secret,value_type:"secret",file_name:$file} as $desired |
+    if ($keys | length) == 0 then {vars:[$desired]}
+    elif ($keys | length) == 1 and ($keys[0] | .value_type == "secret") then
+      $keys[0] as $current |
+      if $current.value == $secret and $current.file_name == $file then empty
+      elif $current.value == $legacy and $current.file_name == ("/harness/" + $file) and
+        ($current.uuid | type == "string" and length > 0) then {vars:[$desired + {uuid:$current.uuid}]}
+      else error("unexpected inventory SSH key variable") end
+    else error("unexpected inventory SSH key variable") end
+  ' "${WORK_DIR}/response")" || fail 'The workshop inventory has a customized SSH key variable; not overwriting it.'
+  if [[ -n "${update}" ]]; then
+    method=POST
+    if jq -e '.vars[0] | has("uuid")' <<< "${update}" >/dev/null; then
+      method=PUT
+    fi
+    printf 'Configuring the workshop File secret and key filename in IaCM...\n'
+    printf '%s\n' "${update}" | api "${method}" "${route}/vars" --data-binary @-
     api GET "${route}/vars"
   fi
-  [[ "${HTTP_STATUS}" == 200 ]] && jq -e --arg secret "${SECRET}" --arg file "${SSH_KEY_FILE}" \
+  [[ "${HTTP_STATUS}" == 200 ]] && jq -e --arg secret "${KEY_SECRET_ID}" --arg file "${SSH_KEY_FILE}" \
     "${key_file}"' | length == 1 and (.[0] | .value_type == "secret" and .value == $secret and .file_name == $file)' \
     "${WORK_DIR}/response" >/dev/null || fail 'IaCM did not return the expected workshop SSH key file variable.'
 
@@ -142,7 +170,6 @@ else
   [[ "${HTTP_STATUS}" == 200 ]] && jq -e --arg host "${HOST}" \
     'any(.hosts[]; .host_address == $host)' "${WORK_DIR}/response" >/dev/null ||
     fail "Existing inventory does not contain ${HOST}; use its original namespace or reset the lab inventory."
-  ensure_inventory_key_file
 fi
 
 printf 'Preparing Harness Code repository %s...\n' "${REPO}"
@@ -166,16 +193,28 @@ fi
 printf 'Creating the workshop SSH key and target...\n'
 KEY="${WORK_DIR}/id_ed25519"
 ssh-keygen -q -t ed25519 -N '' -C iacm-ansible-workshop -f "${KEY}"
-SECRET_ACTION=create
-if resource_exists secret "${SECRET}" --level project; then
-  SECRET_ACTION=update
+api GET "${SECRETS_API}/${KEY_SECRET_ID}?${SCOPE_QUERY}"
+FILE_METHOD=POST
+FILE_ROUTE="${SECRETS_API}/files"
+if [[ "${HTTP_STATUS}" != 404 ]]; then
+  jq -e --arg id "${KEY_SECRET_ID}" '.data.secret | .identifier == $id and .type == "SecretFile"' \
+    "${WORK_DIR}/response" >/dev/null || fail 'The existing workshop key resource is not a File secret.'
+  FILE_METHOD=PUT
+  FILE_ROUTE="${FILE_ROUTE}/${KEY_SECRET_ID}"
+  if [[ "${CREATE_INVENTORY}" == false ]]; then
+    ensure_inventory_key_file
+  fi
 fi
-if ! jq -n --arg id "${SECRET}" --arg org "${ORG_ID}" --arg project "${PROJECT_ID}" --rawfile key "${KEY}" \
-  '{secret:{type:"SecretText",identifier:$id,name:"Workshop Ansible SSH Private Key",
-    orgIdentifier:$org,projectIdentifier:$project,spec:{type:"SecretText",
-    secretManagerIdentifier:"harnessSecretManager",valueType:"Inline",value:$key}}}' |
-  harness "${SECRET_ACTION}" secret "${SECRET}" --level project -f - "${HARNESS_SCOPE[@]}" >/dev/null 2>&1; then
-  fail "Harness could not ${SECRET_ACTION} the project SSH secret; check the secret manager and service account permissions."
+# Upload the private key directly from its restricted file, not through argv.
+FILE_SPEC="$(jq -cn --arg id "${KEY_SECRET_ID}" --arg org "${ORG_ID}" --arg project "${PROJECT_ID}" \
+  '{secret:{type:"SecretFile",identifier:$id,name:"Workshop Ansible SSH Key File",
+    orgIdentifier:$org,projectIdentifier:$project,spec:{secretManagerIdentifier:"harnessSecretManager"}}}')"
+api "${FILE_METHOD}" "${FILE_ROUTE}?${SCOPE_QUERY}" \
+  --form "file=@\"${KEY}\"" --form-string "spec=${FILE_SPEC}"
+jq -e --arg id "${KEY_SECRET_ID}" '.data.secret | .identifier == $id and .type == "SecretFile"' \
+  "${WORK_DIR}/response" >/dev/null || fail 'Harness did not return the expected workshop File secret.'
+if [[ "${FILE_METHOD}" == POST && "${CREATE_INVENTORY}" == false ]]; then
+  ensure_inventory_key_file
 fi
 
 # Only the public half of the key is sent to Kubernetes. Putting it in the pod
