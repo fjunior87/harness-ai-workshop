@@ -23,7 +23,8 @@ GROUP_ROUTE = f"{INVENTORY_ROUTE}/groups/workshop"
 VARS_ROUTE = f"{INVENTORY_ROUTE}/vars"
 SECRETS_API = "/gateway/ng/api/v2/secrets"
 FILE_ROUTE = f"{SECRETS_API}/files"
-KEY_FILE = "workshop_ssh_key"
+KEY_FILE = KEY_SECRET_ID
+LEGACY_KEY_FILE = "/harness/workshop_ssh_key"
 KEY_VAR = "ansible_ssh_private_key_file"
 KEY_UUID = "f164c2ae-df3d-41da-83cb-664cb3d6cc05"
 OTHER_UUID = "d0674a66-8f84-4e2f-9ca5-b15728dc41e4"
@@ -131,7 +132,7 @@ def stub(command, args):
                                           file_name=None if mode == "repair-not-saved" else KEY_FILE)]}
             elif mode == "absolute-path":
                 response = {"vars": [dict(key_var, uuid=KEY_UUID, value=LEGACY_KEY_SECRET_ID,
-                                          file_name=f"/harness/{KEY_FILE}"), OTHER_VAR]}
+                                          file_name=LEGACY_KEY_FILE), OTHER_VAR]}
         elif path == VARS_ROUTE and method in {"POST", "PUT"}:
             expected_var = dict(key_var, uuid=KEY_UUID) if mode == "absolute-path" else key_var
             assert method == ("PUT" if mode == "absolute-path" else "POST")

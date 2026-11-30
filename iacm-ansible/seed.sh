@@ -35,10 +35,11 @@ done
 TARGET=iacm-ansible-target
 HOST="${TARGET}.${NAMESPACE}.svc"
 LEGACY_KEY_SECRET_ID=iacm_ansible_workshop_key
+LEGACY_SSH_KEY_FILE=/harness/workshop_ssh_key
 INVENTORY=iacm_ansible_workshop_inventory
 KEY_SECRET_ID=iacm_ansible_workshop_key_file
-# The Ansible runner uses /harness as the base for the inventory file name.
-SSH_KEY_FILE=workshop_ssh_key
+# IaCM stores the File secret identifier as the relative filename under /harness.
+SSH_KEY_FILE="${KEY_SECRET_ID}"
 PLAYBOOK=iacm_ansible_workshop_playbook
 PIPELINE=iacm_ansible_provision
 REPO=iacm-ansible-workshop
@@ -109,13 +110,13 @@ ensure_inventory_key_file() {
   [[ "${HTTP_STATUS}" == 200 ]] && jq -e --arg host "${HOST}" \
     '.data.groups.workshop.hosts | has($host)' "${WORK_DIR}/response" >/dev/null ||
     fail 'Could not find the target host in the workshop inventory group.'
-  group_update="$(jq -cr --arg secret "${LEGACY_KEY_SECRET_ID}" --arg file "${SSH_KEY_FILE}" '
+  group_update="$(jq -cr --arg secret "${LEGACY_KEY_SECRET_ID}" --arg file "${LEGACY_SSH_KEY_FILE}" '
     .data.groups.workshop as $group |
     ($group | '"${key_file}"') as $keys |
     if ($keys | length) == 0 then empty
     elif ($keys | length) == 1 and ($keys[0] |
       .value_type == "secret" and .value == $secret and
-      ((.file_name // "") == "" or .file_name == ("/harness/" + $file))) then
+      ((.file_name // "") == "" or .file_name == $file)) then
       $group | {name, hosts: (.hosts | keys),
         vars: [.vars[] | select(.key != "ansible_ssh_private_key_file")]}
     else error("unexpected workshop group SSH key variable") end
@@ -123,14 +124,15 @@ ensure_inventory_key_file() {
 
   api GET "${route}/vars"
   [[ "${HTTP_STATUS}" == 200 ]] || fail 'Could not read the workshop inventory variables.'
-  update="$(jq -cr --arg legacy "${LEGACY_KEY_SECRET_ID}" --arg secret "${KEY_SECRET_ID}" --arg file "${SSH_KEY_FILE}" '
+  update="$(jq -cr --arg legacy "${LEGACY_KEY_SECRET_ID}" --arg old_file "${LEGACY_SSH_KEY_FILE}" \
+    --arg secret "${KEY_SECRET_ID}" --arg file "${SSH_KEY_FILE}" '
     '"${key_file}"' as $keys |
     {key:"ansible_ssh_private_key_file",value:$secret,value_type:"secret",file_name:$file} as $desired |
     if ($keys | length) == 0 then {vars:[$desired]}
     elif ($keys | length) == 1 and ($keys[0] | .value_type == "secret") then
       $keys[0] as $current |
       if $current.value == $secret and $current.file_name == $file then empty
-      elif $current.value == $legacy and $current.file_name == ("/harness/" + $file) and
+      elif $current.value == $legacy and $current.file_name == $old_file and
         ($current.uuid | type == "string" and length > 0) then {vars:[$desired + {uuid:$current.uuid}]}
       else error("unexpected inventory SSH key variable") end
     else error("unexpected inventory SSH key variable") end
