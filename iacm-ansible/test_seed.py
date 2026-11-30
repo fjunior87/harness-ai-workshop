@@ -273,6 +273,37 @@ class SeedTest(unittest.TestCase):
         self.assertEqual(events[-1], f"GET {ANSIBLE}/file")
 
 
+class WorkshopSeedTest(unittest.TestCase):
+    LABS = ["iacm-ansible", "template-sprawl", "payment-api-deployments", "analyze-error", "flexible-templates"]
+
+    def run_workshop_seed(self, iacm_exit_status):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            entry = root / "seed.sh"
+            entry.write_bytes((LAB.parent / "seed.sh").read_bytes())
+            events = root / "labs"
+            for lab in self.LABS:
+                script = root / lab / "seed.sh"
+                script.parent.mkdir()
+                check = 'test "$IACM_ANSIBLE_NAMESPACE" = workshop || exit 1\n' if lab == "iacm-ansible" else ""
+                status = iacm_exit_status if lab == "iacm-ansible" else 0
+                script.write_text(f'#!/bin/sh\n{check}printf "%s\\n" {lab} >> "$TEST_EVENTS"\nexit {status}\n')
+                script.chmod(0o700)
+            result = subprocess.run(["bash", str(entry)], text=True, capture_output=True, timeout=10,
+                                    env={**os.environ, "TEST_EVENTS": str(events), "IACM_ANSIBLE_NAMESPACE": "workshop"})
+            return result, events.read_text().splitlines()
+
+    def test_root_seed_runs_all_five_labs(self):
+        result, labs = self.run_workshop_seed(0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(labs, self.LABS)
+
+    def test_root_seed_stops_before_other_labs_if_iacm_seed_fails(self):
+        result, labs = self.run_workshop_seed(7)
+        self.assertEqual(result.returncode, 7)
+        self.assertEqual(labs, ["iacm-ansible"])
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] in {"curl", "harness", "kubectl"}:
         stub(sys.argv[1], sys.argv[2:])

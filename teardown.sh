@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Single entry point: tear down all workshop labs (reverse order).
+# Tear down the four labs that support automated cleanup (reverse order).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,5 +30,6 @@ echo
 
 echo
 echo "========================================"
-echo " All workshop labs removed."
+echo " Automated workshop teardown complete."
+echo " IaCM Ansible cleanup: iacm-ansible/README.md"
 echo "========================================"
